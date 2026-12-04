@@ -1,0 +1,9 @@
+{
+  "mode": "collect_only",
+  "daily_import_limit": 5,
+  "daily_forecast_limit": 5,
+  "approved_free_providers": [],
+  "allow_paid": false,
+  "monthly_budget_usd": 0,
+  "models": { "anthropic": "", "openai": "", "google": "" }
+}
