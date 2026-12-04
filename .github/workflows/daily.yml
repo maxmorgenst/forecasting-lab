@@ -1,0 +1,42 @@
+name: Daily lab run
+
+on:
+  schedule:
+    - cron: "17 6 * * *"      # every day at 06:17 UTC
+  workflow_dispatch:           # also lets you press "Run workflow" by hand
+
+permissions:
+  contents: write              # needed so the bot can save the day's results
+
+concurrency:                   # only ONE run at a time -> one writer to the database
+  group: collective-lab
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Self-test (aborts the run if the code is broken)
+        run: python -m unittest discover -s tests
+      - name: Run the lab
+        env:
+          # Only the free-tier Gemini key is ever passed in. Paid provider keys are deliberately NOT wired here.
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+        run: python -m collective run
+      - name: Save results
+        run: |
+          git config user.name "collective-bot"
+          git config user.email "collective-bot@users.noreply.github.com"
+          git add data docs
+          if git diff --cached --quiet; then
+            echo "Nothing new to save."
+          else
+            git commit -m "Daily run $(date -u +%F)"
+            git pull --rebase
+            git push
+          fi
