@@ -24,6 +24,8 @@ jobs:
       - name: Self-test (aborts the run if the code is broken)
         run: python -m unittest discover -s tests
       - name: Run the lab
+        id: lab
+        continue-on-error: true      # still save whatever worked; a red X is shown at the end
         env:
           # Only the free-tier Gemini key is ever passed in. Paid provider keys are deliberately NOT wired here.
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
@@ -40,3 +42,8 @@ jobs:
             git pull --rebase
             git push
           fi
+      - name: Mark the run red if the lab reported a problem
+        if: steps.lab.outcome == 'failure'
+        run: |
+          echo "The lab reported a problem. Open the 'Run the lab' step above to read it."
+          exit 1
