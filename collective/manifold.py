@@ -17,7 +17,10 @@ def http_get_json(path, retries=3):
             err = e; time.sleep(2 ** (i + 1))
     raise RuntimeError(f"GET {path} failed after {retries} tries: {str(err)[:200]}")
 
-def _ms(ms): return datetime.fromtimestamp(ms / 1000, timezone.utc)
+def _ms(ms):
+    """Milliseconds -> datetime, or None if missing/absurd (Manifold uses far-future 'never closes' placeholders)."""
+    try: return datetime.fromtimestamp(ms / 1000, timezone.utc)
+    except (ValueError, OverflowError, OSError, TypeError): return None
 def _norm(s): return " ".join((s or "").split()).lower()
 
 def _criteria(full):
@@ -33,16 +36,17 @@ def candidates(fetch, icfg, t):
         page = fetch("/markets?limit=500" + (f"&before={before}" if before else ""))
         if not page: break
         for m in page:
-            if m.get("createdTime") and _ms(m["createdTime"]) < oldest_ok: continue
-            ct = m.get("closeTime")
+            created = _ms(m.get("createdTime"))
+            if created and created < oldest_ok: continue
+            close = _ms(m.get("closeTime"))
             base = dict(external_id=m.get("id"), question_text=(m.get("question") or "")[:200], bettors=m.get("uniqueBettorCount"),
                         volume=m.get("volume"), probability=m.get("probability"),
-                        days_to_close=round((_ms(ct) - t).total_seconds() / 86400, 2) if ct else None,
-                        age_days=round((t - _ms(m["createdTime"])).total_seconds() / 86400, 2) if m.get("createdTime") else None)
+                        days_to_close=round((close - t).total_seconds() / 86400, 2) if close else None,
+                        age_days=round((t - created).total_seconds() / 86400, 2) if created else None)
             def no(reason, base=base): log.append(dict(base, decision="excluded", reason=reason))
             if m.get("outcomeType") != "BINARY": no("not binary"); continue
             if m.get("isResolved"): no("already resolved"); continue
-            if not ct: no("no close time"); continue
+            if close is None: no("no usable close time"); continue
             if not (icfg["min_days_to_close"] <= base["days_to_close"] <= icfg["max_days_to_close"]):
                 no(f"closes outside {icfg['min_days_to_close']}-{icfg['max_days_to_close']} day window"); continue
             p = m.get("probability")
@@ -51,7 +55,8 @@ def candidates(fetch, icfg, t):
             if (m.get("volume") or 0) < icfg["min_volume"]: no("low volume"); continue
             out.append(m)
         before = page[-1]["id"]
-        if _ms(page[-1].get("createdTime", 0)) < oldest_ok: break
+        last = _ms(page[-1].get("createdTime"))
+        if last and last < oldest_ok: break
     out.sort(key=lambda m: m.get("uniqueBettorCount") or 0, reverse=True)
     return out, log
 
@@ -77,7 +82,7 @@ def import_questions(con, cfg, fetch=http_get_json, t=None):
     for i, m in enumerate(cands):
         if con.execute("SELECT 1 FROM questions WHERE source='manifold' AND external_id=?", (m["id"],)).fetchone(): continue
         base = dict(external_id=m["id"], question_text=(m.get("question") or "")[:200], bettors=m.get("uniqueBettorCount"), volume=m.get("volume"),
-                    probability=m.get("probability"), age_days=round((t - _ms(m["createdTime"])).total_seconds() / 86400, 2) if m.get("createdTime") else None,
+                    probability=m.get("probability"), age_days=round((t - _ms(m["createdTime"])).total_seconds() / 86400, 2) if _ms(m.get("createdTime")) else None,
                     days_to_close=round((_ms(m["closeTime"]) - t).total_seconds() / 86400, 2))
         if stats["imported"] >= room:
             log.append(dict(base, decision="excluded", reason="eligible but daily limit reached")); continue
